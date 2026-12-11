@@ -66,7 +66,7 @@ export async function verifyDiscordToken(
 
   try {
     for (const candidate of candidates) {
-      const response = await fetch('https://discord.com/api/v10/users/@me', {
+      const response = await fetch('https://discord.com/api/v9/users/@me', {
         headers: { Authorization: candidate.authorization, 'User-Agent': 'Mozilla/5.0 (Midzett Tools)' },
         signal: AbortSignal.timeout(15_000),
       });
