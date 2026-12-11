@@ -9,6 +9,7 @@ import {
   type SimpleMessage,
 } from './parser.js';
 import { BetManager, blackjackMove, formatTemplate, type GameOutcome } from './strategies.js';
+import { getDiscordFingerprint } from './discordFingerprint.js';
 
 export type RunnerStatus = 'stopped' | 'connecting' | 'online' | 'paused' | 'captcha' | 'error';
 
@@ -186,10 +187,34 @@ export class Session {
     this.gamblingHalted = false;
     this.setStatus('connecting', 'Logging in');
 
+    let clientOptions: Record<string, unknown> = {};
     try {
-      this.client = new Client({ patchVoice: false } as any);
+      const fingerprint = await getDiscordFingerprint();
+      clientOptions = {
+        http: { headers: { 'User-Agent': fingerprint.userAgent } },
+        ws: {
+          properties: {
+            os: 'Windows',
+            browser: 'Chrome',
+            browser_user_agent: fingerprint.userAgent,
+            browser_version: fingerprint.browserVersion,
+            client_build_number: fingerprint.buildNumber,
+          },
+        },
+      };
+      this.log(
+        'info',
+        'SYSTEM',
+        `Discord client metadata refreshed (Chrome ${fingerprint.browserVersion}, build ${fingerprint.buildNumber})`,
+      );
+    } catch (error: any) {
+      this.log('warn', 'SYSTEM', `Could not refresh Discord client metadata: ${error?.message ?? error}`);
+    }
+
+    try {
+      this.client = new Client({ patchVoice: false, ...clientOptions } as any);
     } catch {
-      this.client = new Client({} as any);
+      this.client = new Client(clientOptions as any);
     }
 
     const authMatch = this.token.match(/^(Bot|Bearer)\s+(.+)$/i);
