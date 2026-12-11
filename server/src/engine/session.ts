@@ -885,7 +885,7 @@ export class Session {
       build: () => string,
     ): RuntimeTask => ({
       id,
-      nextAt: now + jitterDelay(2000, 6000),
+      nextAt: now + randomInt(2000, 6000),
       interval: () => jitterDelay(minDelay, maxDelay),
       build: () => ({ content: this.normalize(build()) }),
       enabled: () => enabled,
