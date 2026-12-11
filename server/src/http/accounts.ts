@@ -173,7 +173,7 @@ export function makeAccountHandlers(runner: RunnerManager, hub: Hub) {
       res.status(201).json({ account: serializeAccount(account, runner) });
     },
 
-    update(req: Request, res: Response): void {
+    async update(req: Request, res: Response): Promise<void> {
       const account = accountFor(req);
       if (!account) {
         res.status(404).json({ error: 'Account not found' });
@@ -215,9 +215,14 @@ export function makeAccountHandlers(runner: RunnerManager, hub: Hub) {
         fields.token = encryptSecret(token);
       }
 
+      const previousStatus = runner.snapshotFor(account.id)?.status;
       updateAccountFields(account.id, fields);
-      runner.updateMeta(account.id, { name: fields.name, channelId: fields.channelId });
       const refreshed = accountFor(req)!;
+      if (fields.token && ['online', 'connecting', 'paused', 'captcha'].includes(previousStatus ?? '')) {
+        await runner.restart(refreshed);
+      } else {
+        runner.updateMeta(account.id, { name: fields.name, channelId: fields.channelId });
+      }
       hub.broadcastAccountsChanged(req.user!.id);
       res.json({ account: serializeAccount(refreshed, runner) });
     },

@@ -69,7 +69,7 @@ export function createApp(runner: RunnerManager, hub: Hub) {
 
   api.get('/accounts', handlers.list);
   api.post('/accounts', asyncRoute(handlers.create));
-  api.patch('/accounts/:id', handlers.update);
+  api.patch('/accounts/:id', asyncRoute(handlers.update));
   api.delete('/accounts/:id', asyncRoute(handlers.remove));
   api.post('/accounts/:id/verify', asyncRoute(handlers.verify));
   api.get('/accounts/:id/config', handlers.getConfig);
