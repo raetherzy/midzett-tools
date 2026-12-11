@@ -145,7 +145,7 @@ export function Automation() {
 
       <Card title="Account" subtitle="Identity and command prefix" icon="key">
         <div className="grid-2">
-          <Field label="Command prefix" hint="Usually owo">
+          <Field label="Command prefix" hint="Applied once; existing owo prefixes in templates are replaced.">
             <TextInput value={draft.general.prefix} onChange={(value) => mutate((c) => (c.general.prefix = value))} mono />
           </Field>
           <Field label="OwO bot ID" hint="The bot that receives commands">

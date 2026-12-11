@@ -1007,26 +1007,28 @@ export class Session {
     let content = input.trim().replace(/\s+/g, ' ');
     if (!content) return content;
     const prefix = cfg.general.prefix.trim() || 'owo';
-    const lower = content.toLowerCase();
     const prefixLower = prefix.toLowerCase();
+    const parts = content.split(' ');
+    const head = parts[0].toLowerCase();
 
-    if (lower !== prefixLower && !lower.startsWith(`${prefixLower} `)) {
-      content = `${prefix} ${content}`;
+    // Built-in templates use OwO's canonical prefix; replace it when a custom prefix is set.
+    if (head === prefixLower) {
+      if (prefixLower !== 'owo' && parts[1]?.toLowerCase() === 'owo') parts.splice(1, 1);
+    } else if (head === 'owo') {
+      parts[0] = prefix;
+    } else {
+      parts.unshift(prefix);
     }
 
     if (cfg.general.useShortforms) {
-      const parts = content.split(' ');
-      const head = parts[0].toLowerCase();
-      if (head === prefixLower && parts.length > 1) {
+      if (parts[0].toLowerCase() === prefixLower && parts.length > 1) {
         const command = parts[1].toLowerCase();
         const short = SHORTFORMS[command];
-        if (short) {
-          parts[1] = short;
-          content = parts.join(' ');
-        }
+        if (short) parts[1] = short;
       }
     }
 
+    content = parts.join(' ');
     if (content.toLowerCase() === `${prefixLower} owo`) return prefix;
     return content;
   }
