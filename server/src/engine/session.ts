@@ -476,7 +476,13 @@ export class Session {
       try {
         await this.deliver(item);
       } catch (error: any) {
-        this.log('error', 'SEND', `Failed to send "${item.content}": ${error?.message ?? error}`);
+        const status = error?.httpStatus ?? error?.status;
+        const code = error?.code;
+        const route = [error?.method, error?.path].filter(Boolean).join(' ');
+        const details = status
+          ? ` [HTTP ${status}${code !== undefined ? `, code ${code}` : ''}${route ? `, ${route}` : ''}]`
+          : '';
+        this.log('error', 'SEND', `Failed to send "${item.content}": ${error?.message ?? error}${details}`);
       }
     }
     this.workerActive = false;
