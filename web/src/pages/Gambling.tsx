@@ -313,6 +313,22 @@ export function Gambling() {
               onChange={(value) => mutate((c) => (c.gambling.maxBet = value))}
             />
             <NumberField
+              label="Minimum balance to gamble"
+              suffix="cowoncy"
+              value={cfg.minBalance}
+              min={0}
+              max={1_000_000_000}
+              onChange={(value) => mutate((c) => (c.gambling.minBalance = value))}
+            />
+            <NumberField
+              label="Maximum balance to gamble"
+              suffix="cowoncy · 0 disables"
+              value={cfg.maxBalance}
+              min={0}
+              max={1_000_000_000}
+              onChange={(value) => mutate((c) => (c.gambling.maxBalance = value))}
+            />
+            <NumberField
               label="Multiplier"
               suffix="× on loss"
               value={cfg.multiplier}

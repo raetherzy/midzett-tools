@@ -62,7 +62,9 @@ interface QueueItem {
 
 interface RuntimeTask {
   id: string;
+  priority: number;
   nextAt: number;
+  queued: boolean;
   interval: () => number;
   build: () => { content: string; game?: GameKey; bet?: number } | null;
   enabled: () => boolean;
@@ -151,6 +153,7 @@ export class Session {
   private activeGamble: { game: GameKey; bet: number; at: number } | null = null;
   private gambleIndex = 0;
   private gamblingHalted = false;
+  private readonly rppUnavailableUntil = new Map<string, number>();
 
   private lastEventAt: Partial<Record<'hunt' | 'battle' | 'gamble' | 'daily' | 'quest', number>> = {};
   private processedMessages = new Map<string, number>();
@@ -158,6 +161,9 @@ export class Session {
   private consecutiveErrors = 0;
   private breakUntil = 0;
   private nextBreakAt = 0;
+  private activeElapsedMs = 0;
+  private nextBreakAtActiveMs = 0;
+  private humanBreakActive = false;
   private cashPollAt = 0;
   private snapshotAt = 0;
   private statsFlushAt = 0;
@@ -275,17 +281,20 @@ export class Session {
     this.startedAtMs = Date.now();
     this.stats.startedAt = this.startedAtMs;
     this.stats.lastActiveAt = Date.now();
+    this.activeElapsedMs = 0;
+    this.nextBreakAtActiveMs = this.config.stealth.breaks.intervalMinutes * 60_000;
     this.nextBreakAt = Date.now() + this.config.stealth.breaks.intervalMinutes * 60_000;
-    this.cashPollAt = Date.now() + 3000;
+    this.cashPollAt = Date.now() + 5 * 60_000;
     this.snapshotAt = Date.now() + 60_000;
     this.markDirty();
     this.setStatus('online', `Connected as ${me?.username ?? 'unknown'}`);
     this.log('success', 'SYSTEM', `Online as ${me?.username ?? 'unknown'} — channel ${this.channelId}`);
     this.startLoops();
 
-    if (this.config.gambling.enabled && this.config.gambling.games.blackjack && this.stats.cash <= 0) {
-      this.enqueue(this.normalize('owo cash'), 2, 'gamble', undefined);
+    if (this.config.gambling.enabled && this.stats.cashSyncedAt === null && this.stats.cash <= 0) {
+      this.enqueue(this.normalize('owo cash'), 2, 'cash-sync');
     }
+
   }
 
   async stop(reason = 'Stopped by operator'): Promise<void> {
@@ -338,7 +347,10 @@ export class Session {
       this.setStatus('paused', reason);
     } else {
       this.log('info', 'SYSTEM', 'Resumed');
-      this.setStatus(this.pendingCaptcha ? 'captcha' : 'online', 'Resumed');
+      this.setStatus(
+        this.pendingCaptcha ? 'captcha' : this.humanBreakActive ? 'paused' : 'online',
+        this.humanBreakActive ? 'Human break' : 'Resumed',
+      );
     }
   }
 
@@ -357,7 +369,7 @@ export class Session {
     this.pauseReason = '';
     this.stats.captchas += 1;
     this.markDirty();
-    this.setStatus('online', 'Captcha cleared');
+    this.setStatus(this.humanBreakActive ? 'paused' : 'online', this.humanBreakActive ? 'Human break' : 'Captcha cleared');
     this.log('success', 'SECURITY', trimmed ? 'Captcha answered from dashboard' : 'Captcha marked solved');
   }
 
@@ -424,6 +436,7 @@ export class Session {
     this.lastTickAt = now;
 
     if (this.status === 'online') {
+      this.activeElapsedMs += delta;
       this.stats.grindSeconds += delta / 1000;
       this.stats.lastActiveAt = now;
       this.markDirty();
@@ -431,34 +444,50 @@ export class Session {
 
     if (!this.config.stealth.breaks.enabled) {
       this.breakUntil = 0;
+      if (this.humanBreakActive) {
+        this.humanBreakActive = false;
+        this.setStatus(this.paused ? 'paused' : this.pendingCaptcha ? 'captcha' : 'online', 'Break disabled');
+      }
+      this.nextBreakAtActiveMs = this.activeElapsedMs + this.config.stealth.breaks.intervalMinutes * 60_000;
       this.nextBreakAt = now + this.config.stealth.breaks.intervalMinutes * 60_000;
     }
 
-    if (this.breakUntil && now >= this.breakUntil) {
-      this.breakUntil = 0;
-      this.nextBreakAt = now + this.config.stealth.breaks.intervalMinutes * 60_000;
-      this.stats.lastActiveAt = now;
-      this.log('info', 'STEALTH', 'Break finished — resuming grind');
-      this.setStatus(this.pendingCaptcha ? 'captcha' : 'online', 'Resumed after break');
+    if (this.humanBreakActive) {
+      if (now >= this.breakUntil) {
+        this.breakUntil = 0;
+        this.humanBreakActive = false;
+        this.nextBreakAtActiveMs = this.activeElapsedMs + this.config.stealth.breaks.intervalMinutes * 60_000;
+        this.nextBreakAt = now + this.config.stealth.breaks.intervalMinutes * 60_000;
+        this.stats.lastActiveAt = now;
+        this.log('info', 'STEALTH', 'Break finished — resuming grind');
+        this.setStatus(this.paused ? 'paused' : this.pendingCaptcha ? 'captcha' : 'online', 'Resumed after break');
+      } else {
+        return;
+      }
     }
 
-    if (this.breakUntil || this.paused || this.pendingCaptcha) return;
-    if (this.breakUntil === 0 && this.config.stealth.breaks.enabled && now >= this.nextBreakAt) {
+    if (this.paused || this.pendingCaptcha) return;
+    if (
+      this.config.stealth.breaks.enabled &&
+      !this.humanBreakActive &&
+      this.activeElapsedMs >= this.nextBreakAtActiveMs
+    ) {
       this.breakUntil = now + this.config.stealth.breaks.durationMinutes * 60_000;
+      this.humanBreakActive = true;
       this.log('info', 'STEALTH', `Human break: ${this.config.stealth.breaks.durationMinutes} min`);
       this.setStatus('paused', 'Human break');
       return;
     }
 
-    if (this.config.gambling.enabled && this.config.gambling.games.blackjack) {
-      if (this.stats.cash > 0 && now >= this.cashPollAt) {
+    if (this.config.gambling.enabled) {
+      if (now >= this.cashPollAt) {
         this.cashPollAt = now + 5 * 60_000;
-        this.enqueue('owo cash', 6, 'poll', undefined);
+        this.enqueue(this.normalize('owo cash'), 2, 'cash-poll');
       }
     }
 
     for (const task of this.tasks) {
-      if (!task.enabled()) continue;
+      if (!task.enabled() || task.queued) continue;
       if (now < task.nextAt) continue;
       if (this.queue.length > 40) break;
       let built: { content: string; game?: GameKey; bet?: number } | null = null;
@@ -467,13 +496,15 @@ export class Session {
       } catch (error: any) {
         this.log('error', 'TASK', `${task.id}: ${error?.message ?? error}`);
       }
-      const next = task.interval();
-      task.nextAt = now + next;
-      if (!built) continue;
+      if (!built) {
+        task.nextAt = now + task.interval();
+        continue;
+      }
       if (task.id === 'gamble') {
         this.activeGamble = built.game ? { game: built.game, bet: built.bet ?? 0, at: now } : null;
       }
-      this.enqueue(built.content, task.id === 'gamble' ? 3 : 4, task.id, built.game, built.bet);
+      task.queued = true;
+      this.enqueue(built.content, task.priority, task.id, built.game, built.bet);
     }
 
     if (now >= this.snapshotAt) {
@@ -489,7 +520,7 @@ export class Session {
     if (this.workerActive) return;
     this.workerActive = true;
     while (this.running) {
-      if (this.paused || this.pendingCaptcha) {
+      if (this.paused || this.pendingCaptcha || this.humanBreakActive) {
         await sleep(600);
         continue;
       }
@@ -508,6 +539,12 @@ export class Session {
           ? ` [HTTP ${status}${code !== undefined ? `, code ${code}` : ''}${route ? `, ${route}` : ''}]`
           : '';
         this.log('error', 'SEND', `Failed to send "${item.content}": ${error?.message ?? error}${details}`);
+      } finally {
+        const task = this.tasks.find((candidate) => candidate.id === item.source);
+        if (task) {
+          task.queued = false;
+          task.nextAt = Date.now() + task.interval();
+        }
       }
     }
     this.workerActive = false;
@@ -525,7 +562,7 @@ export class Session {
   }
 
   private async deliver(item: QueueItem): Promise<void> {
-    while (this.running && (this.paused || this.pendingCaptcha)) {
+    while (this.running && (this.paused || this.pendingCaptcha || this.humanBreakActive)) {
       await sleep(500);
     }
     if (!this.running) return;
@@ -536,7 +573,9 @@ export class Session {
       if (this.throttleUntil > Date.now()) return;
     }
 
-    const gap = Math.max(1200, this.config.stealth.minCommandGap * 1000);
+    const gap = this.config.stealth.typingSimulation
+      ? (item.priority <= 1 ? 1200 : this.config.stealth.minCommandGap * 1000)
+      : 0;
     const wait = this.lastSentAt + gap - Date.now();
     if (wait > 0) await sleep(wait);
 
@@ -558,6 +597,7 @@ export class Session {
     this.lastSentAt = Date.now();
     this.stats.commands += 1;
     this.consecutiveErrors = 0;
+    if (item.source === 'daily') this.stats.lastDailyAt = Date.now();
     this.markDirty();
 
     if (/\bowo\b\s*$|^owo$/i.test(item.content)) this.stats.owoCount += 1;
@@ -614,6 +654,26 @@ export class Session {
     const insight = parseOwO(simple, { expected: expected as any, selfUsername: this.name });
     const text = flattenMessage(simple);
     const messageId = simple.id;
+
+    if (this.config.utility.rpp.enabled) {
+      const exhausted = /too tired to run/i.test(text)
+        ? 'run'
+        : /garden is out of carrots/i.test(text)
+          ? 'piku'
+          : /no puppies/i.test(text)
+            ? 'pup'
+            : /tomorrow|too many/i.test(text) && /(?:o|owo)\s+run\b/i.test(text)
+              ? 'run'
+              : /tomorrow|too many/i.test(text) && /(?:o|owo)\s+piku\b/i.test(text)
+                ? 'piku'
+                : /tomorrow|too many/i.test(text) && /(?:o|owo)\s+pup\b/i.test(text)
+                  ? 'pup'
+                  : null;
+      if (exhausted && this.config.utility.rpp.commands.includes(exhausted)) {
+        this.rppUnavailableUntil.set(exhausted, Date.now() + 24 * 60 * 60_000);
+        this.log('info', 'RPP', `${exhausted} unavailable; retrying after 24 hours`);
+      }
+    }
 
     /* slow-down / rate limit */
     if (insight.slowDownSeconds !== null) {
@@ -715,7 +775,7 @@ export class Session {
     }
 
     /* cash sync */
-    if (insight.cash !== null && insight.cash > 0) {
+    if (insight.cash !== null) {
       this.updateCash(insight.cash, 'response');
     }
 
@@ -810,9 +870,6 @@ export class Session {
 
     if (this.stats.cash > 0) this.checkGamblingStops();
 
-    if (this.config.gambling.games.blackjack && this.stats.cash <= 0) {
-      this.enqueue('owo cash', 6, 'poll', undefined);
-    }
   }
 
   private checkGamblingStops(): void {
@@ -837,12 +894,13 @@ export class Session {
     if (!Number.isFinite(value) || value < 0) return;
     const previous = this.stats.cash;
     this.stats.cash = Math.round(value);
+    this.stats.cashSyncedAt = Date.now();
     this.stats.peakCash = Math.max(this.stats.peakCash, this.stats.cash);
     if (this.stats.startCash === 0 && source !== 'daily') this.stats.startCash = this.stats.cash;
     if (previous !== this.stats.cash) {
       this.log('info', 'CASH', `${fmt(previous)} → ${fmt(this.stats.cash)}`);
-      this.markDirty();
     }
+    this.markDirty();
   }
 
   private handleQuestPrompt(text: string): void {
@@ -882,38 +940,46 @@ export class Session {
       enabled: boolean,
       minDelay: number,
       maxDelay: number,
+      priority: number,
+      initialOffsetSeconds: number,
       build: () => string,
     ): RuntimeTask => ({
       id,
-      nextAt: now + randomInt(2000, 6000),
+      priority,
+      nextAt: now + initialOffsetSeconds * 1000,
+      queued: false,
       interval: () => jitterDelay(minDelay, maxDelay),
       build: () => ({ content: this.normalize(build()) }),
       enabled: () => enabled,
     });
 
     tasks.push(
-      grind('hunt', cfg.grinding.hunt.enabled, cfg.grinding.hunt.minDelay, cfg.grinding.hunt.maxDelay, () =>
+      grind('hunt', cfg.grinding.hunt.enabled, cfg.grinding.hunt.minDelay, cfg.grinding.hunt.maxDelay, 3, 5, () =>
         cfg.advanced.templates.hunt,
       ),
-      grind('battle', cfg.grinding.battle.enabled, cfg.grinding.battle.minDelay, cfg.grinding.battle.maxDelay, () =>
+      grind('battle', cfg.grinding.battle.enabled, cfg.grinding.battle.minDelay, cfg.grinding.battle.maxDelay, 3, 10, () =>
         cfg.advanced.templates.battle,
       ),
-      grind('owo', cfg.grinding.owo.enabled, cfg.grinding.owo.minDelay, cfg.grinding.owo.maxDelay, () =>
+      grind('owo', cfg.grinding.owo.enabled, cfg.grinding.owo.minDelay, cfg.grinding.owo.maxDelay, 1, 15, () =>
         cfg.advanced.templates.owo,
       ),
     );
 
     tasks.push({
       id: 'daily',
-      nextAt: now + 8000,
-      interval: () => 86_400_000 + randomInt(60_000, 600_000),
+      priority: 4,
+      nextAt: Math.max(now + 3000, (this.stats.lastDailyAt ?? 0) + 86_400_000),
+      queued: false,
+      interval: () => 86_400_000,
       build: () => ({ content: this.normalize('owo daily') }),
       enabled: () => cfg.utility.daily.enabled,
     });
 
     tasks.push({
       id: 'pray',
-      nextAt: now + 12_000,
+      priority: 3,
+      nextAt: now + 20_000,
+      queued: false,
       interval: () => jitterDelay(cfg.utility.pray.minDelay, cfg.utility.pray.maxDelay),
       build: () => ({ content: this.normalize('owo pray') }),
       enabled: () => cfg.utility.pray.enabled,
@@ -921,15 +987,37 @@ export class Session {
 
     tasks.push({
       id: 'quest',
-      nextAt: now + 15_000,
-      interval: () => cfg.utility.quest.intervalMinutes * 60_000 + randomInt(0, 60_000),
+      priority: 4,
+      nextAt: now + 10_000,
+      queued: false,
+      interval: () => cfg.utility.quest.intervalMinutes * 60_000,
       build: () => ({ content: this.normalize('owo quest') }),
       enabled: () => cfg.utility.quest.enabled,
     });
 
     tasks.push({
+      id: 'rpp',
+      priority: 3,
+      nextAt: now + 15_000,
+      queued: false,
+      interval: () => cfg.utility.rpp.intervalSeconds * 1000,
+      build: () => {
+        const now = Date.now();
+        const available = cfg.utility.rpp.commands.filter(
+          (command) => (this.rppUnavailableUntil.get(command) ?? 0) <= now,
+        );
+        if (!available.length) return null;
+        const command = available[randomInt(0, available.length - 1)];
+        return { content: this.normalize(`owo ${command}`) };
+      },
+      enabled: () => cfg.utility.rpp.enabled && cfg.utility.rpp.commands.length > 0,
+    });
+
+    tasks.push({
       id: 'autosell',
+      priority: 4,
       nextAt: now + 60_000,
+      queued: false,
       interval: () => cfg.utility.autoSell.intervalMinutes * 60_000,
       build: () => ({ content: this.normalize(`owo sell ${cfg.utility.autoSell.rarity}`) }),
       enabled: () => cfg.utility.autoSell.enabled,
@@ -937,7 +1025,9 @@ export class Session {
 
     tasks.push({
       id: 'gems',
+      priority: 2,
       nextAt: now + 45_000,
+      queued: false,
       interval: () => cfg.utility.gems.intervalMinutes * 60_000,
       build: () => {
         const ids = cfg.utility.gems.gemIds
@@ -952,17 +1042,21 @@ export class Session {
 
     tasks.push({
       id: 'huntbot',
+      priority: 4,
       nextAt: now + 30_000,
+      queued: false,
       interval: () => cfg.utility.huntbot.intervalMinutes * 60_000,
       build: () => ({
-        content: this.normalize(cfg.utility.huntbot.autoUpgrade ? 'owo autohunt' : 'owo huntbot'),
+        content: this.normalize(`owo huntbot ${Math.floor(cfg.utility.huntbot.budget)}`),
       }),
       enabled: () => cfg.utility.huntbot.enabled,
     });
 
     tasks.push({
       id: 'cookie',
+      priority: 4,
       nextAt: now + 60_000,
+      queued: false,
       interval: () => cfg.utility.cookie.intervalMinutes * 60_000,
       build: () =>
         cfg.utility.cookie.targetId ? { content: this.normalize(`owo cookie ${cfg.utility.cookie.targetId}`) } : null,
@@ -973,7 +1067,9 @@ export class Session {
       if (!extra.enabled || !extra.content.trim()) continue;
       tasks.push({
         id: `extra:${extra.id}`,
+        priority: 4,
         nextAt: now + 20_000,
+        queued: false,
         interval: () => extra.intervalMinutes * 60_000 + randomInt(0, 30_000),
         build: () => ({ content: this.normalize(extra.content) }),
         enabled: () => true,
@@ -984,12 +1080,26 @@ export class Session {
       const games = GAMBLE_ORDER.filter((game) => cfg.gambling.games[game]);
       tasks.push({
         id: 'gamble',
-        nextAt: now + 20_000,
+        priority: 3,
+        nextAt: now + 15_000,
+        queued: false,
         interval: () => jitterDelay(cfg.gambling.minDelay, cfg.gambling.maxDelay),
         enabled: () => cfg.gambling.enabled && Boolean(games.length) && !this.gamblingHalted && !this.paused,
         build: () => {
           if (this.gamblingHalted) return null;
           if (this.activeGamble && Date.now() - this.activeGamble.at < 120_000) return null;
+          if (this.stats.cashSyncedAt === null && this.stats.cash <= 0) {
+            this.log('info', 'GAMBLING', 'Cash balance is not synced yet; waiting for owo cash response');
+            return null;
+          }
+          if (this.stats.cash < cfg.gambling.minBalance) {
+            this.log('info', 'GAMBLING', `Balance ${fmt(this.stats.cash)} is below minimum ${fmt(cfg.gambling.minBalance)}`);
+            return null;
+          }
+          if (cfg.gambling.maxBalance > 0 && this.stats.cash > cfg.gambling.maxBalance) {
+            this.log('info', 'GAMBLING', `Balance ${fmt(this.stats.cash)} is above maximum ${fmt(cfg.gambling.maxBalance)}`);
+            return null;
+          }
           if (this.stats.cash > 0) {
             if (cfg.gambling.stopLoss > 0 && this.stats.cash <= cfg.gambling.stopLoss) {
               this.checkGamblingStops();
@@ -1011,10 +1121,13 @@ export class Session {
     }
 
     // Preserve existing schedule for tasks that survive a config change.
-    const previous = new Map(this.tasks.map((task) => [task.id, task.nextAt]));
+    const previous = new Map(this.tasks.map((task) => [task.id, { nextAt: task.nextAt, queued: task.queued }]));
     for (const task of tasks) {
       const old = previous.get(task.id);
-      if (old && old > now) task.nextAt = Math.min(task.nextAt, old);
+      if (old) {
+        if (old.nextAt > now) task.nextAt = Math.min(task.nextAt, old.nextAt);
+        task.queued = old.queued;
+      }
     }
     this.tasks = tasks;
   }

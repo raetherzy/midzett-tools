@@ -34,6 +34,7 @@ export interface AccountConfig {
     daily: { enabled: boolean };
     pray: { enabled: boolean; minDelay: number; maxDelay: number };
     quest: { enabled: boolean; intervalMinutes: number; autoChecklist: boolean };
+    rpp: { enabled: boolean; commands: string[]; intervalSeconds: number };
     autoOpen: { enabled: boolean; crates: boolean; lootboxes: boolean };
     autoSell: { enabled: boolean; intervalMinutes: number; rarity: string };
     gems: { enabled: boolean; intervalMinutes: number; gemIds: string; autoEquip: boolean };
@@ -46,6 +47,8 @@ export interface AccountConfig {
     strategy: BetStrategy;
     baseBet: number;
     maxBet: number;
+    minBalance: number;
+    maxBalance: number;
     multiplier: number;
     percentage: number;
     side: 'heads' | 'tails';
@@ -128,6 +131,8 @@ export interface AccountStats {
   startedAt: number | null;
   lastActiveAt: number | null;
   grindSeconds: number;
+  lastDailyAt: number | null;
+  cashSyncedAt: number | null;
   animals: Record<string, number>;
   recent: RecentEvent[];
   gambling: GamblingStats;

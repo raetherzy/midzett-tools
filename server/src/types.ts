@@ -42,6 +42,7 @@ export interface AccountConfig {
     daily: { enabled: boolean };
     pray: { enabled: boolean; minDelay: number; maxDelay: number };
     quest: { enabled: boolean; intervalMinutes: number; autoChecklist: boolean };
+    rpp: { enabled: boolean; commands: string[]; intervalSeconds: number };
     autoOpen: { enabled: boolean; crates: boolean; lootboxes: boolean };
     autoSell: { enabled: boolean; intervalMinutes: number; rarity: SellRarity };
     gems: { enabled: boolean; intervalMinutes: number; gemIds: string; autoEquip: boolean };
@@ -54,6 +55,8 @@ export interface AccountConfig {
     strategy: BetStrategy;
     baseBet: number;
     maxBet: number;
+    minBalance: number;
+    maxBalance: number;
     multiplier: number;
     percentage: number;
     side: 'heads' | 'tails';
@@ -110,6 +113,7 @@ export const DEFAULT_CONFIG: AccountConfig = {
     daily: { enabled: true },
     pray: { enabled: true, minDelay: 320, maxDelay: 400 },
     quest: { enabled: true, intervalMinutes: 30, autoChecklist: true },
+    rpp: { enabled: false, commands: ['run', 'pup', 'piku'], intervalSeconds: 60 },
     autoOpen: { enabled: true, crates: true, lootboxes: true },
     autoSell: { enabled: false, intervalMinutes: 45, rarity: 'all' },
     gems: { enabled: false, intervalMinutes: 20, gemIds: '', autoEquip: false },
@@ -122,6 +126,8 @@ export const DEFAULT_CONFIG: AccountConfig = {
     strategy: 'martingale',
     baseBet: 100,
     maxBet: 10000,
+    minBalance: 0,
+    maxBalance: 1_000_000_000,
     multiplier: 2,
     percentage: 2,
     side: 'heads',
@@ -206,6 +212,8 @@ export interface AccountStats {
   startedAt: number | null;
   lastActiveAt: number | null;
   grindSeconds: number;
+  lastDailyAt: number | null;
+  cashSyncedAt: number | null;
   animals: Record<string, number>;
   recent: RecentEvent[];
   gambling: GamblingStats;
@@ -231,6 +239,8 @@ export function emptyStats(): AccountStats {
     startedAt: null,
     lastActiveAt: null,
     grindSeconds: 0,
+    lastDailyAt: null,
+    cashSyncedAt: null,
     animals: {},
     recent: [],
     gambling: {
@@ -317,6 +327,12 @@ export function normalizeConfig(input: unknown): AccountConfig {
     .filter((entry) => entry.content.trim().length > 0 || entry.enabled === false);
 
   const dailyEnabled = bool(rec(utility.daily).enabled, d.utility.daily.enabled);
+  const rpp = rec(utility.rpp);
+  const rppCommands = Array.isArray(rpp.commands)
+    ? [...new Set(rpp.commands.map((command) => String(command).toLowerCase()))]
+        .filter((command) => ['run', 'pup', 'piku'].includes(command))
+        .slice(0, 3)
+    : d.utility.rpp.commands;
 
   return {
     general: {
@@ -341,6 +357,11 @@ export function normalizeConfig(input: unknown): AccountConfig {
         enabled: bool(rec(utility.quest).enabled, d.utility.quest.enabled),
         intervalMinutes: num(rec(utility.quest).intervalMinutes, d.utility.quest.intervalMinutes, 5, 1440),
         autoChecklist: bool(rec(utility.quest).autoChecklist, d.utility.quest.autoChecklist),
+      },
+      rpp: {
+        enabled: bool(rpp.enabled, d.utility.rpp.enabled),
+        commands: rppCommands,
+        intervalSeconds: num(rpp.intervalSeconds, d.utility.rpp.intervalSeconds, 30, 86400),
       },
       autoOpen: {
         enabled: bool(rec(utility.autoOpen).enabled, d.utility.autoOpen.enabled),
@@ -380,6 +401,8 @@ export function normalizeConfig(input: unknown): AccountConfig {
       strategy: pickEnum(gambling.strategy, ['flat', 'martingale', 'dalembert', 'fibonacci', 'percentage'] as const, d.gambling.strategy),
       baseBet: num(gambling.baseBet, d.gambling.baseBet, 0, 100_000_000),
       maxBet: num(gambling.maxBet, d.gambling.maxBet, 1, 100_000_000),
+      minBalance: num(gambling.minBalance, d.gambling.minBalance, 0, 1_000_000_000),
+      maxBalance: num(gambling.maxBalance, d.gambling.maxBalance, 0, 1_000_000_000),
       multiplier: num(gambling.multiplier, d.gambling.multiplier, 1.1, 10),
       percentage: num(gambling.percentage, d.gambling.percentage, 0.1, 100),
       side: pickEnum(gambling.side, ['heads', 'tails'] as const, d.gambling.side),
@@ -450,6 +473,8 @@ export function normalizeStats(input: unknown): AccountStats {
     startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : null,
     lastActiveAt: typeof raw.lastActiveAt === 'number' ? raw.lastActiveAt : null,
     grindSeconds: num(raw.grindSeconds, 0),
+    lastDailyAt: typeof raw.lastDailyAt === 'number' ? raw.lastDailyAt : null,
+    cashSyncedAt: typeof raw.cashSyncedAt === 'number' ? raw.cashSyncedAt : null,
     animals: rec(raw.animals) as Record<string, number>,
     recent: Array.isArray(raw.recent) ? (raw.recent as RecentEvent[]).slice(-40) : [],
     gambling: {

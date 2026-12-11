@@ -233,7 +233,7 @@ export function Automation() {
             enabled={draft.utility.daily.enabled}
             onToggle={(value) => mutate((c) => (c.utility.daily.enabled = value))}
           >
-            <p className="hint-line">Runs ~8 seconds after the runner connects, then every 24 hours.</p>
+            <p className="hint-line">Runs when due and retains the last successful daily timestamp across runner restarts.</p>
           </ModuleCard>
 
           <ModuleCard
@@ -288,6 +288,37 @@ export function Automation() {
                   description='Says "owo", gambles or fights as requested'
                 />
               </div>
+            </div>
+          </ModuleCard>
+
+          <ModuleCard
+            title="Run, pup & piku"
+            description="Runs one enabled utility command each interval, then rests that command for 24 hours when OwO reports it is exhausted."
+            icon="clock"
+            enabled={draft.utility.rpp.enabled}
+            onToggle={(value) => mutate((c) => (c.utility.rpp.enabled = value))}
+          >
+            <NumberField
+              label="Interval"
+              suffix="seconds"
+              value={draft.utility.rpp.intervalSeconds}
+              min={30}
+              max={86400}
+              onChange={(value) => mutate((c) => (c.utility.rpp.intervalSeconds = value))}
+            />
+            <div className="toggle-stack">
+              {(['run', 'pup', 'piku'] as const).map((command) => (
+                <Toggle
+                  key={command}
+                  checked={draft.utility.rpp.commands.includes(command)}
+                  onChange={(checked) => mutate((c) => {
+                    c.utility.rpp.commands = checked
+                      ? [...new Set([...c.utility.rpp.commands, command])]
+                      : c.utility.rpp.commands.filter((item) => item !== command);
+                  })}
+                  label={`owo ${command}`}
+                />
+              ))}
             </div>
           </ModuleCard>
 
