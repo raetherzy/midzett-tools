@@ -192,6 +192,11 @@ export class Session {
       this.client = new Client({} as any);
     }
 
+    const botToken = this.token.match(/^Bot\s+(.+)$/i)?.[1];
+    if (botToken && this.client.rest?.getAuth) {
+      this.client.rest.getAuth = () => `Bot ${this.client?.token ?? botToken}`;
+    }
+
     this.client.on('ready', () => {
       void this.onReady();
     });

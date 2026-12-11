@@ -53,32 +53,44 @@ export function serializeAccount(account: AccountRecord, runner: RunnerManager) 
 
 export async function verifyDiscordToken(
   token: string,
-): Promise<{ ok: true; user: DiscordUser } | { ok: false; error: string }> {
+): Promise<{ ok: true; user: DiscordUser; token: string } | { ok: false; error: string }> {
+  const input = token.trim();
+  const explicitBotToken = input.match(/^Bot\s+(.+)$/i)?.[1];
+  const rawToken = explicitBotToken ?? input;
+  const candidates = explicitBotToken
+    ? [{ authorization: `Bot ${rawToken}`, storedToken: `Bot ${rawToken}` }]
+    : [
+        { authorization: rawToken, storedToken: rawToken },
+        { authorization: `Bot ${rawToken}`, storedToken: `Bot ${rawToken}` },
+      ];
+
   try {
-    const response = await fetch('https://discord.com/api/v10/users/@me', {
-      headers: { Authorization: token, 'User-Agent': 'Mozilla/5.0 (Midzett Tools)' },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (response.status === 401 || response.status === 403) {
-      return { ok: false, error: 'Discord rejected this token (invalid or expired)' };
+    for (const candidate of candidates) {
+      const response = await fetch('https://discord.com/api/v10/users/@me', {
+        headers: { Authorization: candidate.authorization, 'User-Agent': 'Mozilla/5.0 (Midzett Tools)' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status === 401 || response.status === 403) continue;
+      if (!response.ok) return { ok: false, error: `Discord responded with HTTP ${response.status}` };
+      const data = (await response.json()) as {
+        id?: string;
+        username?: string;
+        global_name?: string | null;
+        avatar?: string | null;
+      };
+      if (!data.id || !data.username) return { ok: false, error: 'Unexpected response from Discord' };
+      return {
+        ok: true,
+        token: candidate.storedToken,
+        user: {
+          id: String(data.id),
+          username: data.username,
+          globalName: data.global_name ?? null,
+          avatar: data.avatar ?? null,
+        },
+      };
     }
-    if (!response.ok) return { ok: false, error: `Discord responded with HTTP ${response.status}` };
-    const data = (await response.json()) as {
-      id?: string;
-      username?: string;
-      global_name?: string | null;
-      avatar?: string | null;
-    };
-    if (!data.id || !data.username) return { ok: false, error: 'Unexpected response from Discord' };
-    return {
-      ok: true,
-      user: {
-        id: String(data.id),
-        username: String(data.username),
-        globalName: data.global_name ?? null,
-        avatar: data.avatar ?? null,
-      },
-    };
+    return { ok: false, error: 'Discord rejected this token (invalid or expired)' };
   } catch (error: any) {
     return { ok: false, error: `Cannot reach Discord: ${error?.message ?? error}` };
   }
@@ -128,12 +140,14 @@ export function makeAccountHandlers(runner: RunnerManager, hub: Hub) {
         return;
       }
 
+      let tokenToStore = token;
       if (!body.skipVerify) {
         const verified = await verifyDiscordToken(token);
         if (!verified.ok) {
           res.status(400).json({ error: verified.error });
           return;
         }
+        tokenToStore = verified.token;
       }
 
       const existing = listAccounts(req.user!.id);
@@ -145,7 +159,7 @@ export function makeAccountHandlers(runner: RunnerManager, hub: Hub) {
       const account = createAccount({
         userId: req.user!.id,
         name,
-        token: encryptSecret(token),
+        token: encryptSecret(tokenToStore),
         channelId,
         guildId,
         status: 'stopped',
@@ -237,6 +251,9 @@ export function makeAccountHandlers(runner: RunnerManager, hub: Hub) {
       if (!result.ok) {
         res.status(400).json({ error: result.error });
         return;
+      }
+      if (result.token !== token) {
+        updateAccountFields(account.id, { token: encryptSecret(result.token) });
       }
       res.json({ ok: true, user: result.user });
     },
