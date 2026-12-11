@@ -124,10 +124,10 @@ export function Accounts({ onOpenAccount }: { onOpenAccount: (id: string) => voi
     }
   };
 
-  const verify = async (id: string) => {
+  const verify = async (id: string, token?: string) => {
     setBusy(true);
     try {
-      const result = await api.verifyAccount(id);
+      const result = await api.verifyAccount(id, token);
       setVerifyResult(`Token valid — @${result.user.username} (${result.user.id})`);
       toast(`Token valid for @${result.user.username}`, 'success');
     } catch (error: any) {
@@ -423,9 +423,9 @@ export function Accounts({ onOpenAccount }: { onOpenAccount: (id: string) => voi
                 variant="ghost"
                 icon="shield"
                 loading={busy}
-                onClick={() => form.id && void verify(form.id)}
+                onClick={() => form.id && void verify(form.id, form.token.trim() || undefined)}
               >
-                Test stored token
+                {form.token.trim() ? 'Test replacement token' : 'Test stored token'}
               </Button>
             ) : null}
 

@@ -240,19 +240,22 @@ export function makeAccountHandlers(runner: RunnerManager, hub: Hub) {
         res.status(404).json({ error: 'Account not found' });
         return;
       }
-      let token: string;
-      try {
-        token = decryptSecret(account.token);
-      } catch {
-        res.status(400).json({ error: 'Stored token cannot be decrypted — re-save it' });
-        return;
+      const suppliedToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      let token = suppliedToken;
+      if (!token) {
+        try {
+          token = decryptSecret(account.token);
+        } catch {
+          res.status(400).json({ error: 'Stored token cannot be decrypted — re-save it' });
+          return;
+        }
       }
       const result = await verifyDiscordToken(token);
       if (!result.ok) {
         res.status(400).json({ error: result.error });
         return;
       }
-      if (result.token !== token) {
+      if (!suppliedToken && result.token !== token) {
         updateAccountFields(account.id, { token: encryptSecret(result.token) });
       }
       res.json({ ok: true, user: result.user });

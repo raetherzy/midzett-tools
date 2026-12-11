@@ -72,9 +72,10 @@ export const api = {
     payload: { name?: string; channelId?: string; guildId?: string; token?: string },
   ) => request<{ account: AccountView }>(`/accounts/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteAccount: (id: string) => request<{ ok: boolean }>(`/accounts/${id}`, { method: 'DELETE' }),
-  verifyAccount: (id: string) =>
+  verifyAccount: (id: string, token?: string) =>
     post<{ ok: boolean; user: { id: string; username: string; globalName: string | null } }>(
       `/accounts/${id}/verify`,
+      token ? { token } : undefined,
     ),
 
   getConfig: (id: string) => request<{ config: AccountConfig }>(`/accounts/${id}/config`),
