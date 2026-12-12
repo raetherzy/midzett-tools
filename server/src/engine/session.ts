@@ -291,7 +291,13 @@ export class Session {
     this.log('success', 'SYSTEM', `Online as ${me?.username ?? 'unknown'} — channel ${this.channelId}`);
     this.startLoops();
 
-    if (this.config.gambling.enabled && this.stats.cashSyncedAt === null && this.stats.cash <= 0) {
+    const invalidCashBaseline =
+      !Number.isSafeInteger(this.stats.cash) ||
+      (this.stats.gambling.rounds === 0 &&
+        this.stats.startCash === Number.MAX_SAFE_INTEGER &&
+        this.stats.peakCash === Number.MAX_SAFE_INTEGER);
+    if (this.config.gambling.enabled && (this.stats.cashSyncedAt === null || invalidCashBaseline)) {
+      this.log('info', 'CASH', 'Requesting a fresh OwO balance before gambling');
       this.enqueue(this.normalize('owo cash'), 2, 'cash-sync');
     }
 
@@ -655,6 +661,10 @@ export class Session {
     const text = flattenMessage(simple);
     const messageId = simple.id;
 
+    if (expected === 'cash' && insight.cash === null) {
+      this.log('warn', 'CASH', 'Could not read the balance from OwO response; saved balance was left unchanged');
+    }
+
     if (this.config.utility.rpp.enabled) {
       const exhausted = /too tired to run/i.test(text)
         ? 'run'
@@ -893,10 +903,21 @@ export class Session {
   private updateCash(value: number, source: string): void {
     if (!Number.isFinite(value) || value < 0) return;
     const previous = this.stats.cash;
+    const invalidBaseline =
+      source === 'response' &&
+      this.stats.gambling.rounds === 0 &&
+      this.stats.startCash === Number.MAX_SAFE_INTEGER &&
+      this.stats.peakCash === Number.MAX_SAFE_INTEGER;
     this.stats.cash = Math.round(value);
     this.stats.cashSyncedAt = Date.now();
-    this.stats.peakCash = Math.max(this.stats.peakCash, this.stats.cash);
-    if (this.stats.startCash === 0 && source !== 'daily') this.stats.startCash = this.stats.cash;
+    if (invalidBaseline) {
+      this.stats.startCash = this.stats.cash;
+      this.stats.peakCash = this.stats.cash;
+      this.log('warn', 'CASH', 'Replaced an unsafe saved cash baseline with the fresh OwO balance');
+    } else {
+      this.stats.peakCash = Math.max(this.stats.peakCash, this.stats.cash);
+      if (this.stats.startCash === 0 && source !== 'daily') this.stats.startCash = this.stats.cash;
+    }
     if (previous !== this.stats.cash) {
       this.log('info', 'CASH', `${fmt(previous)} → ${fmt(this.stats.cash)}`);
     }

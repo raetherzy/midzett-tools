@@ -111,6 +111,30 @@ function parseNumber(raw: string | undefined | null): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+function cleanNumericText(text: string): string {
+  return text
+    .replace(/\[[^\]]*\]\(https?:\/\/[^)]*\)/gi, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/<a?:[a-z0-9_]+:\d+>/gi, ' ')
+    .replace(/<@!?\d+>/g, ' ');
+}
+
+function parseCash(text: string, expected: boolean): number | null {
+  const clean = cleanNumericText(text);
+  const match = firstMatch(clean, [
+    /(?:you\s+currently\s+have|currently\s+have|you\s+have)[^\d]{0,80}([\d,]+)(?=[^\d]{0,24}(?:cowoncy|coins)\b)/i,
+    /(?:cash|balance)[^\d]{0,40}([\d,]+)\s*(?=(?:\*\*)?\s*(?:cowoncy|coins)\b)/i,
+    /([\d,]+)\s*(?:\*\*)?\s*(?:cowoncy|coins)\b/i,
+  ]);
+  if (match) return parseNumber(match[1]);
+  if (!expected) return null;
+
+  const labeled = clean.match(
+    /(?:you\s+currently\s+have|currently\s+have|you\s+have|cash(?:\s+balance)?|balance)[^\d]{0,80}([\d,]{3,})/i,
+  );
+  return parseNumber(labeled?.[1]);
+}
+
 function firstMatch(text: string, patterns: RegExp[]): RegExpMatchArray | null {
   for (const pattern of patterns) {
     const match = text.match(pattern);
@@ -127,11 +151,21 @@ function detectRarity(text: string): string | null {
 }
 
 function detectAnimal(message: SimpleMessage, text: string): string | null {
+  const foundAt = text.search(/(?:you found|caught an?|and found)\s*:?/);
+  if (foundAt >= 0) {
+    const foundText = text.slice(foundAt).split(/\s*\|\s*|gained\s+\d+\s*xp/i, 1)[0];
+    const emojiNames = [...foundText.matchAll(/<a?:([a-z0-9_]+):\d+>|:([a-z0-9_]+):/gi)]
+      .map((match) => match[1] ?? match[2])
+      .filter((name) => name && !['blank', 'cowoncy', 'fire'].includes(name));
+    if (emojiNames.length) return [...new Set(emojiNames)].join(', ');
+  }
+
   const bold = [...text.matchAll(/\*\*([^*\n]{2,32})\*\*/g)].map((m) => m[1].trim()).filter(Boolean);
   for (const candidate of bold) {
     const lower = candidate.toLowerCase();
     if ((RARITIES as readonly string[]).includes(lower)) continue;
     if (lower.includes('cowoncy') || lower.includes('streak')) continue;
+    if (/[|\d]/.test(lower)) continue;
     return candidate;
   }
   const plain = text.match(/(?:you found|caught an?|and found)\s+(?:a|an)?\s*\*{0,2}([a-z][a-z '-]{2,30})/);
@@ -292,15 +326,7 @@ export function parseOwO(message: SimpleMessage, options: ParseOptions = {}): Ow
   }
 
   /* ---------------------------------------------------------------- cash */
-  const cashMatch = firstMatch(text, [
-    /(?:cash|balance)[^\d]{0,40}([\d,]+)\s*(?:<:cowoncy|<a:cowoncy|cowoncy|coins)/,
-    /([\d,]+)\s*(?:<:cowoncy|<a:cowoncy|cowoncy)/,
-  ]);
-  if (cashMatch) insight.cash = parseNumber(cashMatch[1]);
-  if (options.expected === 'cash' && insight.cash === null) {
-    const loose = text.match(/([\d,]{3,})/);
-    if (loose) insight.cash = parseNumber(loose[1]);
-  }
+  insight.cash = parseCash(text, options.expected === 'cash');
 
   /* -------------------------------------------------------------- daily */
   const dailyWait = text.match(/come back in ([^.\n]+)/);
