@@ -60,6 +60,18 @@ interface QueueItem {
   bet?: number;
 }
 
+interface QueueViewItem {
+  id: number;
+  content: string;
+  source: string;
+  priority: number;
+}
+
+interface CurrentCommand extends QueueViewItem {
+  startedAt: number;
+  phase: 'preparing' | 'sending';
+}
+
 interface RuntimeTask {
   id: string;
   priority: number;
@@ -143,6 +155,7 @@ export class Session {
   private throttleUntil = 0;
   private lastSentAt = 0;
   private queue: QueueItem[] = [];
+  private currentCommand: CurrentCommand | null = null;
   private queueSeq = 0;
   private tasks: RuntimeTask[] = [];
   private loopTimer: NodeJS.Timeout | null = null;
@@ -398,6 +411,11 @@ export class Session {
   }
 
   snapshotPayload() {
+    const upcomingCommands = this.tasks
+      .filter((task) => task.enabled() && !task.queued && task.nextAt > Date.now())
+      .map((task) => ({ source: task.id, content: this.previewTask(task.id), nextAt: task.nextAt }))
+      .sort((a, b) => a.nextAt - b.nextAt)
+      .slice(0, 10);
     return {
       accountId: this.accountId,
       name: this.name,
@@ -412,7 +430,41 @@ export class Session {
       breakUntil: this.breakUntil,
       gamblingHalted: this.gamblingHalted,
       queueSize: this.queue.length,
+      currentCommand: this.currentCommand,
+      commandQueue: this.queue.map(({ id, content, source, priority }) => ({ id, content, source, priority })),
+      upcomingCommands,
     };
+  }
+
+  private previewTask(taskId: string): string {
+    const cfg = this.config;
+    switch (taskId) {
+      case 'hunt': return this.normalize(cfg.advanced.templates.hunt);
+      case 'battle': return this.normalize(cfg.advanced.templates.battle);
+      case 'owo': return this.normalize(cfg.advanced.templates.owo);
+      case 'daily': return this.normalize('owo daily');
+      case 'pray': return this.normalize('owo pray');
+      case 'quest': return this.normalize('owo quest');
+      case 'rpp': {
+        const command = cfg.utility.rpp.commands.find((item) => (this.rppUnavailableUntil.get(item) ?? 0) <= Date.now());
+        return command ? this.normalize(`owo ${command}`) : 'RPP command (waiting for cooldown)';
+      }
+      case 'autosell': return this.normalize(`owo sell ${cfg.utility.autoSell.rarity}`);
+      case 'gems': {
+        const gemId = cfg.utility.gems.gemIds.split(/[\s,]+/).map((item) => item.trim()).find(Boolean);
+        return gemId ? this.normalize(`owo use ${gemId}`) : 'Gem use (no gem ID configured)';
+      }
+      case 'huntbot': return this.normalize(`owo huntbot ${Math.floor(cfg.utility.huntbot.budget)}`);
+      case 'cookie': return this.normalize(`owo cookie ${cfg.utility.cookie.targetId}`);
+      case 'gamble': return 'Gambling command (game and bet selected when due)';
+      default: {
+        if (taskId.startsWith('extra:')) {
+          const extra = cfg.advanced.extraCommands.find((item) => `extra:${item.id}` === taskId);
+          if (extra) return this.normalize(extra.content);
+        }
+        return taskId;
+      }
+    }
   }
 
   dispose(): void {
@@ -535,6 +587,8 @@ export class Session {
         await sleep(250);
         continue;
       }
+      this.currentCommand = { ...this.queueView(item), startedAt: Date.now(), phase: 'preparing' };
+      this.publishQueue();
       try {
         await this.deliver(item);
       } catch (error: any) {
@@ -546,11 +600,13 @@ export class Session {
           : '';
         this.log('error', 'SEND', `Failed to send "${item.content}": ${error?.message ?? error}${details}`);
       } finally {
+        this.currentCommand = null;
         const task = this.tasks.find((candidate) => candidate.id === item.source);
         if (task) {
           task.queued = false;
           task.nextAt = Date.now() + task.interval();
         }
+        this.publishQueue();
       }
     }
     this.workerActive = false;
@@ -561,6 +617,15 @@ export class Session {
     if (this.queue.some((item) => item.content === content && item.source === source)) return;
     this.queue.push({ id: ++this.queueSeq, content, priority, source, game, bet });
     this.queue.sort((a, b) => a.priority - b.priority || a.id - b.id);
+    this.publishQueue();
+  }
+
+  private queueView(item: QueueItem): QueueViewItem {
+    return { id: item.id, content: item.content, source: item.source, priority: item.priority };
+  }
+
+  private publishQueue(): void {
+    this.callbacks.onStats(this);
   }
 
   private dequeue(): QueueItem | null {
@@ -599,6 +664,10 @@ export class Session {
       return;
     }
 
+    if (this.currentCommand) {
+      this.currentCommand.phase = 'sending';
+      this.publishQueue();
+    }
     const typingSeconds = await humanSend(this.channel, item.content, this.config.stealth);
     this.lastSentAt = Date.now();
     this.stats.commands += 1;

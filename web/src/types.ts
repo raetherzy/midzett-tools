@@ -160,6 +160,25 @@ export interface AccountView {
   stats: AccountStats;
   captcha: PendingCaptcha | null;
   queueSize: number;
+  currentCommand: {
+    id: number;
+    content: string;
+    source: string;
+    priority: number;
+    startedAt: number;
+    phase: 'preparing' | 'sending';
+  } | null;
+  commandQueue: Array<{
+    id: number;
+    content: string;
+    source: string;
+    priority: number;
+  }>;
+  upcomingCommands: Array<{
+    source: string;
+    content: string;
+    nextAt: number;
+  }>;
   uptimeMs: number;
   gamblingHalted: boolean;
   throttleUntil: number;

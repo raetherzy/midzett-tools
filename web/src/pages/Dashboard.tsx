@@ -287,6 +287,50 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: string) => void }
         />
       </div>
 
+      <Card
+        title="Command queue"
+        subtitle={`${selected.queueSize} waiting · next scheduled commands shown below`}
+        icon="activity"
+        className="queue-card"
+      >
+        {selected.currentCommand || selected.commandQueue.length || selected.upcomingCommands.length ? (
+          <div className="command-queue">
+            {selected.currentCommand ? (
+              <div className="queue-row queue-current">
+                <Pill tone={selected.currentCommand.phase === 'sending' ? 'info' : 'warn'} dot>
+                  {selected.currentCommand.phase === 'sending' ? 'Sending' : 'Preparing'}
+                </Pill>
+                <code>{selected.currentCommand.content}</code>
+                <span className="queue-source">{selected.currentCommand.source}</span>
+              </div>
+            ) : null}
+            {selected.commandQueue.map((item, index) => (
+              <div className="queue-row" key={item.id}>
+                <span className="queue-position">{index + 1}</span>
+                <code>{item.content}</code>
+                <span className="queue-source">{item.source}</span>
+              </div>
+            ))}
+            {selected.upcomingCommands.length ? (
+              <div className="queue-upcoming">
+                <div className="queue-section-label">Scheduled next</div>
+                {selected.upcomingCommands.map((item) => (
+                  <div className="queue-row" key={`${item.source}:${item.nextAt}`}>
+                    <span className="queue-position">{formatClock(item.nextAt)}</span>
+                    <code>{item.content}</code>
+                    <span className="queue-source">{item.source}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="queue-empty">
+            {selected.running ? 'No commands waiting; scheduled tasks will appear here.' : 'Start the runner to see its command queue.'}
+          </div>
+        )}
+      </Card>
+
       <div className="dash-grid">
         <Card
           title="Cash over time"
