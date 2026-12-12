@@ -450,8 +450,24 @@ export function Card({
   pad?: boolean;
   icon?: string;
 }) {
+  const handleTilt = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.pointerType !== 'mouse') return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+    const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+    event.currentTarget.style.setProperty('--tilt-x', `${-y * 3}deg`);
+    event.currentTarget.style.setProperty('--tilt-y', `${x * 3}deg`);
+    event.currentTarget.style.setProperty('--pointer-x', `${(x + 0.5) * 100}%`);
+    event.currentTarget.style.setProperty('--pointer-y', `${(y + 0.5) * 100}%`);
+  };
+
+  const resetTilt = (event: React.PointerEvent<HTMLElement>) => {
+    event.currentTarget.style.setProperty('--tilt-x', '0deg');
+    event.currentTarget.style.setProperty('--tilt-y', '0deg');
+  };
+
   return (
-    <section className={cx('card', className)}>
+    <section className={cx('card', 'card-3d', className)} onPointerMove={handleTilt} onPointerLeave={resetTilt}>
       {(title || actions) && (
         <header className="card-head">
           <div className="card-title-group">

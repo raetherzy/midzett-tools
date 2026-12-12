@@ -170,7 +170,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: string) => void }
   const paused = selected.status === 'paused';
 
   return (
-    <div className="page">
+    <div className="page dashboard-page">
       <header className="page-head">
         <div>
           <div className="page-title-row">
@@ -184,6 +184,14 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: string) => void }
             {selected.statusDetail || 'Idle'} · channel <code>{selected.channelId}</code> · up{' '}
             {formatDuration(selected.uptimeMs)}
           </p>
+        </div>
+
+        <div className="hero-orbital" aria-hidden="true">
+          <span className="orbital-ring ring-a" />
+          <span className="orbital-ring ring-b" />
+          <span className="orbital-core"><Icon name="bolt" size={27} /></span>
+          <span className="orbital-satellite satellite-a" />
+          <span className="orbital-satellite satellite-b" />
         </div>
 
         <div className="head-actions">
