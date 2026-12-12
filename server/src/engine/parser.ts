@@ -49,9 +49,17 @@ export interface ParsedBlackjack {
   outcome: 'win' | 'loss' | 'tie' | null;
 }
 
+export interface ParsedAutoHunt {
+  state: 'running' | 'returned';
+  remainingSeconds: number | null;
+  progressPercent: number | null;
+  animalsCaptured: number | null;
+}
+
 export interface OwOInsight {
   slowDownSeconds: number | null;
   captcha: { prompt: string; imageUrl: string | null; url: string | null } | null;
+  autoHunt: ParsedAutoHunt | null;
   hunt: ParsedHunt | null;
   battle: ParsedBattle | null;
   gamble: ParsedGamble | null;
@@ -79,6 +87,11 @@ const CAPTCHA_MARKERS = [
   'beep boop',
   'please use the link below',
   'human verification',
+  'complete your captcha',
+  'solve the captcha',
+  'captcha required',
+  'please include your password',
+  'please dm me with',
 ];
 
 const BATTLE_MARKERS = ['goes into battle', 'won the battle', 'lost the battle', 'battle!', 'streak:', 'team gained', 'wins!'];
@@ -266,9 +279,11 @@ export interface ParseOptions {
 
 export function parseOwO(message: SimpleMessage, options: ParseOptions = {}): OwOInsight {
   const text = flattenMessage(message);
+  const autoHunt = parseAutoHunt(text);
   const insight: OwOInsight = {
     slowDownSeconds: null,
     captcha: null,
+    autoHunt,
     hunt: null,
     battle: null,
     gamble: null,
@@ -287,7 +302,7 @@ export function parseOwO(message: SimpleMessage, options: ParseOptions = {}): Ow
   };
 
   /* ------------------------------------------------------------- security */
-  if (CAPTCHA_MARKERS.some((marker) => text.includes(marker))) {
+  if (!autoHunt && CAPTCHA_MARKERS.some((marker) => text.includes(marker))) {
     const urlMatch = text.match(/https?:\/\/[^\s<>)"']+/);
     const embedImage =
       message.embeds.find((embed) => embed.imageUrl)?.imageUrl ?? message.attachmentUrls[0] ?? null;
@@ -360,4 +375,32 @@ export function parseOwO(message: SimpleMessage, options: ParseOptions = {}): Ow
   insight.votePrompt = /vote for|voted? for (?:me|owo)/.test(text);
 
   return insight;
+}
+
+function parseAutoHunt(text: string): ParsedAutoHunt | null {
+  const running = /i am still hunting/.test(text) && /i will be back in/.test(text);
+  const returned = /i am back with/.test(text);
+  if (!running && !returned) return null;
+
+  let remainingSeconds: number | null = null;
+  if (running) {
+    const time = text.match(/i will be back in\s+([^|\n]+)/);
+    const duration = time?.[1]?.match(/(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?/i);
+    if (duration && duration.slice(1).some(Boolean)) {
+      remainingSeconds =
+        Number(duration[1] ?? 0) * 86_400 +
+        Number(duration[2] ?? 0) * 3600 +
+        Number(duration[3] ?? 0) * 60 +
+        Number(duration[4] ?? 0);
+    }
+  }
+
+  const progress = text.match(/([\d]+(?:\.\d+)?)\s*%\s*done/i);
+  const captured = text.match(/([\d,]+)\s+animals?\s+captured/i);
+  return {
+    state: running ? 'running' : 'returned',
+    remainingSeconds,
+    progressPercent: progress ? Number(progress[1]) : null,
+    animalsCaptured: captured ? parseNumber(captured[1]) : null,
+  };
 }

@@ -131,6 +131,15 @@ function fmt(value: number): string {
   return Math.round(value).toLocaleString('en-US');
 }
 
+function formatSeconds(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return [hours ? `${hours}h` : '', minutes ? `${minutes}m` : '', seconds && !hours ? `${seconds}s` : '']
+    .filter(Boolean)
+    .join(' ') || '0s';
+}
+
 export class Session {
   readonly accountId: string;
   readonly userId: string;
@@ -156,6 +165,7 @@ export class Session {
   private lastSentAt = 0;
   private queue: QueueItem[] = [];
   private currentCommand: CurrentCommand | null = null;
+  private autoHuntUntil = 0;
   private queueSeq = 0;
   private tasks: RuntimeTask[] = [];
   private loopTimer: NodeJS.Timeout | null = null;
@@ -730,6 +740,26 @@ export class Session {
     const text = flattenMessage(simple);
     const messageId = simple.id;
 
+    if (insight.autoHunt) {
+      const task = this.tasks.find((item) => item.id === 'huntbot');
+      if (task) {
+        if (insight.autoHunt.state === 'running') {
+          const delaySeconds = insight.autoHunt.remainingSeconds ?? Math.max(60, this.config.utility.huntbot.intervalMinutes * 60);
+          this.autoHuntUntil = Date.now() + delaySeconds * 1000 + 30_000;
+          task.nextAt = this.autoHuntUntil;
+        } else {
+          this.autoHuntUntil = 0;
+          task.nextAt = Date.now() + 20_000;
+        }
+      }
+      const progress = insight.autoHunt.progressPercent === null ? '' : ` — ${insight.autoHunt.progressPercent}% done`;
+      const animals = insight.autoHunt.animalsCaptured === null ? '' : `, ${insight.autoHunt.animalsCaptured} animals captured`;
+      const remaining = insight.autoHunt.remainingSeconds === null ? '' : `, back in ${formatSeconds(insight.autoHunt.remainingSeconds)}`;
+      this.log('info', 'HUNTBOT', insight.autoHunt.state === 'running'
+        ? `AutoHunt is running${progress}${animals}${remaining}`
+        : 'AutoHunt returned with rewards');
+    }
+
     if (expected === 'cash' && insight.cash === null) {
       this.log('warn', 'CASH', 'Could not read the balance from OwO response; saved balance was left unchanged');
     }
@@ -1139,7 +1169,7 @@ export class Session {
       build: () => ({
         content: this.normalize(`owo huntbot ${Math.floor(cfg.utility.huntbot.budget)}`),
       }),
-      enabled: () => cfg.utility.huntbot.enabled,
+      enabled: () => cfg.utility.huntbot.enabled && Date.now() >= this.autoHuntUntil,
     });
 
     tasks.push({
